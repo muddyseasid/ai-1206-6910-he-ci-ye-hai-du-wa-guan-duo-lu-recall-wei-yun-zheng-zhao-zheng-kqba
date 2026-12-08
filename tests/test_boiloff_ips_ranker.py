@@ -114,6 +114,81 @@ class TestBoiloffIpsRanker(unittest.TestCase):
         res = self.ranker.score_single(ood_item)
         self.assertTrue(res.ood_flagged)
 
+    def test_ood_negative_boiloff_and_below_purity_floor_flagged(self) -> None:
+        neg_boiloff = RankCandidateInput(
+            dewar_id="DW-NEG-BOIL",
+            fused_recall_score=0.02,
+            daily_boiloff_pct=-0.05,
+            purity_pct=99.999,
+            transit_hours=2.0,
+        )
+        self.assertTrue(self.ranker.score_single(neg_boiloff).ood_flagged)
+
+        low_purity = RankCandidateInput(
+            dewar_id="DW-LOW-PURITY",
+            fused_recall_score=0.02,
+            daily_boiloff_pct=0.18,
+            purity_pct=99.99,
+            transit_hours=2.0,
+            min_purity_pct=99.9995,
+        )
+        self.assertTrue(self.ranker.score_single(low_purity).ood_flagged)
+
+    def test_normal_vessel_not_flagged_ood(self) -> None:
+        normal = RankCandidateInput(
+            dewar_id="DW-NORMAL",
+            fused_recall_score=0.016,
+            daily_boiloff_pct=0.18,
+            purity_pct=99.9995,
+            transit_hours=0.5,
+            historical_position=8,
+            exposure_count=42,
+            click_count=19,
+        )
+        self.assertFalse(self.ranker.score_single(normal).ood_flagged)
+
+    def test_rrf_and_zscore_fusions_use_matching_calibration_scales(self) -> None:
+        # The same physical vessel scored through the two fusion families must
+        # not be distorted by feeding one channel's raw scale into the other's
+        # statistics: the calibrated probabilities stay in a plausible band.
+        rrf_item = RankCandidateInput(
+            dewar_id="DW-RRF",
+            fused_recall_score=0.016,
+            daily_boiloff_pct=0.18,
+            purity_pct=99.9995,
+            transit_hours=2.0,
+            fusion_mode="rrf",
+        )
+        z_item = RankCandidateInput(
+            dewar_id="DW-Z",
+            fused_recall_score=0.70,
+            daily_boiloff_pct=0.18,
+            purity_pct=99.9995,
+            transit_hours=2.0,
+            fusion_mode="zscore",
+        )
+        rrf_res = self.ranker.score_single(rrf_item)
+        z_res = self.ranker.score_single(z_item)
+        self.assertFalse(rrf_res.ood_flagged)
+        self.assertFalse(z_res.ood_flagged)
+        self.assertGreater(rrf_res.calibrated_prob, 0.05)
+        self.assertLess(rrf_res.calibrated_prob, 0.99)
+        self.assertGreater(z_res.calibrated_prob, 0.05)
+        self.assertLess(z_res.calibrated_prob, 0.99)
+
+        # Without per-fusion calibration the zscore value would saturate.
+        dist_single = self.ranker.score_single(
+            RankCandidateInput(
+                dewar_id="DW-Z-SAT",
+                fused_recall_score=0.70,
+                daily_boiloff_pct=0.18,
+                purity_pct=99.9995,
+                transit_hours=2.0,
+                fusion_mode="rrf",
+            )
+        )
+        self.assertTrue(dist_single.ood_flagged)
+
     def test_all_masked_batch_returns_empty_safely(self) -> None:
         pad = RankCandidateInput(
             dewar_id="PAD-ONLY",

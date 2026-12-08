@@ -34,12 +34,28 @@ class BoiloffIpsRankerService:
             temperature=max(1e-3, temp),
             recall_mean=self.profile.recall_mean,
             recall_std=self.profile.recall_std,
+            zscore_recall_mean=self.profile.zscore_recall_mean,
+            zscore_recall_std=self.profile.zscore_recall_std,
             boiloff_mean=self.profile.boiloff_mean,
             boiloff_std=self.profile.boiloff_std,
             transit_mean=self.profile.transit_mean,
             transit_std=self.profile.transit_std,
             ood_energy_threshold=self.profile.ood_energy_threshold,
+            min_purity_pct=float(rules.get("min_purity_pct", self.profile.min_purity_pct)) if rules else self.profile.min_purity_pct,
         )
+
+    def _recall_calibration(self, fusion_mode: str) -> tuple[float, float]:
+        """Pick the calibration statistics matching the recall fusion scale.
+
+        RRF scores live near ``1/(k+rank)`` (~0.01), while Z-Blend scores are
+        centred near zero with unit-ish spread. Normalising either scale with
+        the other channel's statistics inflates ``z_recall`` by orders of
+        magnitude and saturates the calibrated probability, so the two fusion
+        families keep separate reference mean/std.
+        """
+        if str(fusion_mode).lower() == "zscore":
+            return self.profile.zscore_recall_mean, self.profile.zscore_recall_std
+        return self.profile.recall_mean, self.profile.recall_std
 
     @property
     def cached_entry_count(self) -> int:
@@ -89,27 +105,37 @@ class BoiloffIpsRankerService:
 
     def _compute_single_logit_and_score(self, item: RankCandidateInput) -> tuple[float, float, float, float, bool]:
         prop, ips_w = self.compute_propensity_and_ips(item.historical_position)
-        z_recall = (item.fused_recall_score - self.profile.recall_mean) / self.profile.recall_std
+        recall_mean, recall_std = self._recall_calibration(item.fusion_mode)
+        z_recall = (item.fused_recall_score - recall_mean) / recall_std
         z_boiloff = (item.daily_boiloff_pct - self.profile.boiloff_mean) / self.profile.boiloff_std
         z_transit = (item.transit_hours - self.profile.transit_mean) / self.profile.transit_std
         ctr = (item.click_count + 1.0) / (item.exposure_count + 10.0)
         ips_ctr = min(2.5, ctr * ips_w)
+        purity_floor = max(self.profile.min_purity_pct, item.min_purity_pct)
 
         raw_logit = (
             1.45 * z_recall
             - 1.85 * z_boiloff
             - 0.65 * z_transit
             + 0.90 * math.log1p(ips_ctr)
-            + (0.40 if item.purity_pct >= 99.9995 else 0.0)
+            + (0.40 if item.purity_pct >= max(99.9995, purity_floor) else 0.0)
         )
         temp_logit = raw_logit / self.profile.temperature
         calibrated_prob = self.stable_sigmoid(temp_logit)
         debiased_score = calibrated_prob * (1.0 + 0.15 * math.log1p(ips_w))
+        # Out-of-distribution guard: non-finite features, features far beyond the
+        # frozen reference statistics, negative boil-off, or purity below the
+        # active MRI floor must never reach release.
         ood_flagged = (
             not math.isfinite(raw_logit)
+            or not math.isfinite(z_recall)
+            or not math.isfinite(z_boiloff)
+            or not math.isfinite(z_transit)
+            or abs(z_recall) > 8.0
             or abs(z_boiloff) > 8.0
             or abs(z_transit) > 8.0
             or item.daily_boiloff_pct < 0.0
+            or item.purity_pct < purity_floor
         )
         self._weight_cache[f"{self.profile.config_hash}:{item.dewar_id}"] = debiased_score
         return prop, ips_w, raw_logit, calibrated_prob, ood_flagged

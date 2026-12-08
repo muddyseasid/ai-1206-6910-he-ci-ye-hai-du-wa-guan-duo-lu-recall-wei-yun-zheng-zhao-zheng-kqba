@@ -13,11 +13,14 @@ class ReferenceCalibrationProfile:
     temperature: float = 1.15
     recall_mean: float = 0.025
     recall_std: float = 0.015
+    zscore_recall_mean: float = 0.0
+    zscore_recall_std: float = 0.75
     boiloff_mean: float = 0.25
     boiloff_std: float = 0.12
     transit_mean: float = 6.0
     transit_std: float = 4.0
     ood_energy_threshold: float = -0.25
+    min_purity_pct: float = 99.995
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,8 @@ class RankCandidateInput:
     exposure_count: int = 1
     click_count: int = 0
     valid_mask: bool = True
+    fusion_mode: str = "rrf"
+    min_purity_pct: float = 99.995
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> RankCandidateInput:
@@ -44,6 +49,8 @@ class RankCandidateInput:
             exposure_count=int(raw.get("exposure_count", 1)),
             click_count=int(raw.get("click_count", 0)),
             valid_mask=bool(raw.get("valid_mask", True)),
+            fusion_mode=str(raw.get("fusion_mode", "rrf")).lower(),
+            min_purity_pct=float(raw.get("min_purity_pct", 99.995)),
         )
 
 

@@ -19,6 +19,7 @@ ROUTE_MANIFEST: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/quota/allocate", "summary": "Largest-remainder hospital quota conservation"},
     {"method": "GET", "path": "/api/policy/active", "summary": "Fetch active policy version and cache epochs"},
     {"method": "POST", "path": "/api/policy/publish", "summary": "Optimistic-lock policy publish and cache invalidation"},
+    {"method": "POST", "path": "/api/policy/rollback", "summary": "Optimistic-lock rollback to historical policy rules"},
     {"method": "GET", "path": "/api/ledger/entries", "summary": "Query hash-chained release and quarantine ledger"},
     {"method": "POST", "path": "/api/ledger/export", "summary": "Atomically export audit ledger JSON via os.replace"},
     {"method": "POST", "path": "/api/eval/benchmark", "summary": "Compute Recall@K, MRR, and quarantine F1"},
@@ -164,6 +165,18 @@ class DewarHttpRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, out)
                 return
 
+            if path == "/api/policy/rollback":
+                expected_ver = int(body["expected_version"])
+                target_ver = int(body["target_version"])
+                out = self.bus.rollback_policy_update(
+                    expected_version=expected_ver,
+                    target_version=target_ver,
+                    created_by=str(body.get("created_by", "api_operator")),
+                    note=str(body.get("note", "api policy rollback")),
+                )
+                self._send_json(HTTPStatus.OK, out)
+                return
+
             if path == "/api/ledger/export":
                 output_path = str(body.get("output_path", "/tmp/helium_audit_export.json"))
                 summary = self.bus.ledger.export_atomic_json(output_path)
@@ -186,6 +199,7 @@ class DewarHttpRequestHandler(BaseHTTPRequestHandler):
                     fusion_mode=str(body.get("fusion_mode", "rrf")),
                     total_supply=body.get("total_supply"),
                     export_path=body.get("export_path"),
+                    recheck_budget_seconds=body.get("recheck_budget_seconds"),
                 )
                 self._send_json(HTTPStatus.OK, out)
                 return

@@ -27,6 +27,11 @@
 | 医院急诊补液总罐数整数配额分摊 | 各自四舍五入后总罐数超出或少于可用冷站库存 | 基于 `Decimal` 向下取整后按最大余额及急诊优先级分配余数并校验守恒 | `src/helium_dewar_recall/vessel_quota_alloc/service.py` | `tests/test_vessel_quota_alloc.py::TestVesselQuotaAlloc::test_largest_remainder_strict_conservation` |
 | 危运阈值并发换版与下游缓存同步 | 陈旧版本写覆盖新策略，或下游模块继续使用旧版阈值缓存 | SQLite WAL `BEGIN IMMEDIATE` 校验 `expected_version`，提交后用新 `config_hash` 广播失效 | `src/helium_dewar_recall/hazmat_policy_vault/service.py` | `tests/test_hazmat_policy_vault.py::TestHazmatPolicyVault::test_stale_version_rejected_and_hash_broadcast` |
 | 离线评测遇到空召回或无正样本真值查询 | 直接除以 `len(relevant)` 或 `2*tp+fp+fn` 触发除零中断 | 显式划分 `EVAL_OK` / `EMPTY_HITS` / `NO_RELEVANT_GT` / `EMPTY_BOTH` 并单独统计分母 | `src/helium_dewar_recall/dewar_eval_suite/service.py` | `tests/test_dewar_eval_suite.py::TestDewarEvalSuite::test_empty_hits_and_zero_positives_safe` |
+| 前排候选被门禁筛除导致急单缺口 | 固定 top_k 截断后合规池不足，急单只能短发 | 先截候选执行门禁与排序；仅当合规池不足时按缺口与剩余时限扩展候选深度补查，时限内合规候补顶上并在回执标注 | `src/helium_dewar_recall/service_bus.py` | `tests/test_end_to_end.py::TestEndToEnd::test_front_gated_out_backfills_compliant_tail_within_deadline` |
+| 反复核验拖慢急单响应 | 无界补查或全量重算延迟交付 | `plan_recheck_scope` 以观测拒绝率外推所需补查宽度，再由剩余时限与候选尾部距离双重截断，零预算直接不补查 | `src/helium_dewar_recall/service_bus.py` | `tests/test_end_to_end.py::TestEndToEnd::test_zero_deadline_budget_does_not_recheck` |
+| RRF 与 Z-Blend 融合分值量纲错配 | 用 RRF 统计量归一 Z-Blend 分值导致概率饱和、排序失真 | 两族分值分别按匹配尺度的参考均值/标准差归一，并保留 OOD 阈值判定 | `src/helium_dewar_recall/boiloff_ips_ranker/service.py` | `tests/test_boiloff_ips_ranker.py::TestBoiloffIpsRanker::test_rrf_and_zscore_fusions_use_matching_calibration_scales` |
+| 分布外异常罐混入放行 | 极端特征罐被精排给出高概率并实际发运 | 精排 OOD 标记直接转入隔离并落台账，放行回执 `blocked_vessels` 记录原因 | `src/helium_dewar_recall/service_bus.py` | `tests/test_end_to_end.py::TestEndToEnd::test_out_of_distribution_vessel_never_released` |
+| 策略回滚后复跑结果漂移 | 派生服务仍持新策略或非确定字段污染比对 | 回滚走单调递增版本并重建词法/召回服务；回执移除墙钟耗时，相同输入重跑的放行回执与离线评测逐字段一致 | `src/helium_dewar_recall/service_bus.py` | `tests/test_end_to_end.py::TestEndToEnd::test_policy_rollback_rerun_matches_original_dispatch_and_eval` |
 
 ## 4. 核心一致性与工程不变式
 - **模块依赖有向无环**：8 个业务子包彼此保持物理目录隔离，仅经顶层 `service_bus.py` 编排或公开契约文件衔接，不出现循环导入或跨包穿透私有实现。

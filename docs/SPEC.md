@@ -33,6 +33,16 @@
 5. **最大余额法配额守恒**：
    - 设可调拨总罐数为 $Q$，医院 $i$ 上限为 $U_i$，有效目标总量 $Q^* = \min(Q, \sum_i U_i)$。
    - 分配结果满足 $\sum_i a_i = Q^*$ 且对每家医院 $0 \le a_i \le U_i$。
+6. **双融合分值校准**：
+   - RRF 分值使用参考统计量 `(recall_mean, recall_std)`，Z-Blend 分值使用 `(zscore_recall_mean, zscore_recall_std)`，$z_{\text{recall}} = (s_{\text{fused}} - \mu_{\text{mode}}) / \sigma_{\text{mode}}$。
+   - 两族分值不得共用同一组统计量，避免量纲错配造成概率饱和。
+7. **供需缺口与时限补查**：
+   - 合规池覆盖需求时不触发补查；出现缺口 $g$ 时，补查宽度 $w = \min(\lfloor t_{\text{rem}} / t_{\text{per}} \rfloor,\ \text{尾部距离},\ \lceil g / (1-r) \rceil + 1)$，其中 $r$ 为已核验罐的拒绝率。
+   - $t_{\text{rem}} \le 0$ 时不补查并将 `deadline_hit` 置真；补查仅新增候选深度，不重复核验已筛除罐。
+8. **分布外拦截**：
+   - `ood_flagged` 为真的候选不得进入 `RELEASED`，须以 `OOD_ANOMALY_EXCLUDED` 落隔离台账并在放行回执的 `blocked_vessels` 中列明。
+9. **回滚可复现**：
+   - 回滚版本号单调递增，回写目标版本规则；相同输入重跑的放行回执（含可用罐、拦截原因、补查来源）与离线评测指标须与回滚前原版一致。
 
 ## 3. 退化原因码表
 
@@ -46,5 +56,6 @@
 | `PERMIT_NOT_YET_ACTIVE` | `hazmat_permit_gate` | 核验时间早于证照生效起始时间 |
 | `PERMIT_WINDOW_OVERLAP` | `hazmat_permit_gate` | 同一容器或承运商存在重叠有效证照窗口 |
 | `BOILOFF_EXCEEDED` | `hazmat_permit_gate` | 容器日蒸发率超过生效策略限运阈值 |
+| `OOD_ANOMALY_EXCLUDED` | `boiloff_ips_ranker` / `service_bus` | 精排判定为分布外异常罐，禁止放行 |
 | `STALE_POLICY_VERSION` | `hazmat_policy_vault` | 乐观锁期望版本号与当前生效版本不一致 |
 | `EMPTY_HITS` / `NO_RELEVANT_GT` / `EMPTY_BOTH` | `dewar_eval_suite` | 离线评测空检索集或零正样本切片标识 |

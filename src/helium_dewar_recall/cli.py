@@ -41,6 +41,11 @@ def _build_parser() -> argparse.ArgumentParser:
     pol_p.add_argument("--temperature", type=float, default=None)
     pol_p.add_argument("--note", default="cli policy update")
 
+    rb_p = sub.add_parser("rollback-policy", help="Roll back to historical policy rules under optimistic lock")
+    rb_p.add_argument("--expected-version", type=int, required=True)
+    rb_p.add_argument("--target-version", type=int, required=True)
+    rb_p.add_argument("--note", default="")
+
     eval_p = sub.add_parser("eval", help="Evaluate Recall@K, MRR, and quarantine F1 from JSON cases")
     eval_p.add_argument("--input", required=True)
     eval_p.add_argument("--k", type=int, default=5)
@@ -96,6 +101,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             receipt = bus.publish_policy_update(
                 expected_version=args.expected_version,
                 updates=updates,
+                created_by="cli_operator",
+                note=args.note,
+            )
+            print(json.dumps(receipt, ensure_ascii=False, indent=2))
+            return 0
+        except StalePolicyVersionError as exc:
+            print(json.dumps({"error": str(exc), "code": "STALE_POLICY_VERSION"}, ensure_ascii=False))
+            return 2
+
+    if args.command == "rollback-policy":
+        try:
+            receipt = bus.rollback_policy_update(
+                expected_version=args.expected_version,
+                target_version=args.target_version,
                 created_by="cli_operator",
                 note=args.note,
             )
